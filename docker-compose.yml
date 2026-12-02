@@ -66,7 +66,7 @@ services:
       - sahlpay-net
 
   minio:
-    image: minio/minio:latest
+    image: coollabsio/minio:latest
     container_name: sahlpay-minio
     command: server /data --console-address ":9001"
     ports:
@@ -81,11 +81,11 @@ services:
       - sahlpay-net
 
   mc:
-    image: minio/mc:latest
+    image: ubuntu:22.04
     container_name: sahlpay-mc
     depends_on:
       - minio
-    entrypoint: ["/bin/sh", "-c", "sleep infinity"]
+    entrypoint: ["/bin/bash", "-c", "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && curl -sSL https://dl.min.io/client/mc/release/linux-amd64/mc -o /usr/local/bin/mc && chmod +x /usr/local/bin/mc && sleep infinity"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
