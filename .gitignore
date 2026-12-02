@@ -1,0 +1,24 @@
+# Variables d'environnement locales
+.env
+
+# Données générées et checkpoints (on garde uniquement merchants.json)
+data/*
+!data/merchants.json
+checkpoints/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Scala / sbt / Spark
+target/
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Système / IDE
+.DS_Store
+Thumbs.db
