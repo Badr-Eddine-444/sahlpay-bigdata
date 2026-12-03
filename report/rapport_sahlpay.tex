@@ -1,0 +1,443 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage[space]{grffile}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{amsmath}
+\usepackage{hyperref}
+
+% Palette SahlPay
+\definecolor{SahlPrimary}{HTML}{1B365D}
+\definecolor{SahlAccent}{HTML}{0D7377}
+\definecolor{CodeBg}{HTML}{F7F9FC}
+\definecolor{CodeBorder}{HTML}{D0D7DE}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=SahlPrimary,
+    urlcolor=SahlAccent,
+    citecolor=SahlPrimary,
+    pdftitle={SahlPay - Plateforme Big Data d'Analyse Transactionnelle et de Detection de Fraude},
+    pdfauthor={Etudiants EMSI Rabat - 5eme annee}
+}
+
+\lstset{
+    backgroundcolor=\color{CodeBg},
+    rulecolor=\color{CodeBorder},
+    frame=single,
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=2,
+    columns=flexible
+}
+
+% Gestion souple des noms de figures avec ou sans espaces/parentheses
+\newcommand{\includeimg}[3]{%
+    \IfFileExists{#1}{%
+        \includegraphics[width=#3]{#1}%
+    }{%
+        \includegraphics[width=#3]{#2}%
+    }%
+}
+
+\begin{document}
+
+% ==============================================================================
+% PAGE DE GARDE ACADEMIQUE
+% ==============================================================================
+\begin{titlepage}
+    \centering
+    \vspace*{1cm}
+    {\Large \textbf{École Marocaine des Sciences de l'Ingénieur (EMSI Rabat)}}\\[0.3cm]
+    {\large 5\textsuperscript{ème} année -- Filière Ingénierie Informatique et Réseaux}\\[0.2cm]
+    {\normalsize Module : Écosystème Big Data 2}\\[2.2cm]
+
+    \rule{\linewidth}{1.5pt}\\[0.6cm]
+    {\Huge \bfseries \color{SahlPrimary} SahlPay}\\[0.35cm]
+    {\LARGE \bfseries Plateforme Big Data d'Analyse Transactionnelle et de Détection de Fraude en Temps Réel}\\[0.5cm]
+    \rule{\linewidth}{1.5pt}\\[1.2cm]
+
+    {\large \textit{Rapport technique complet : Cluster Spark Standalone, RDD, Spark SQL, Structured Streaming, Spark MLlib et GraphFrames}}\\[2.5cm]
+
+    \begin{minipage}{0.48\textwidth}
+        \begin{flushleft}
+            \textbf{Réalisé par :}\\
+            [Nom et Prénom -- Étudiant(e) 1]\\
+            [Nom et Prénom -- Étudiant(e) 2]
+        \end{flushleft}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \begin{flushright}
+            \textbf{Encadré par :}\\
+            [Nom et Prénom de l'Encadrant(e)]
+        \end{flushright}
+    \end{minipage}
+
+    \vfill
+    {\large Année universitaire : 2026--2027}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ==============================================================================
+% CHAPITRE 1 : ARCHITECTURE & INFRASTRUCTURE BIG DATA (PARTIE 1)
+% ==============================================================================
+\section{Architecture \& Infrastructure Big Data (Partie 1)}
+
+\subsection{Présentation du projet SahlPay}
+\textbf{SahlPay} est une plateforme marocaine simulée de paiements mobiles et digitaux (transferts P2P entre portefeuilles électroniques et paiements marchands P2M via \texttt{APP\_ANDROID}, \texttt{APP\_IOS}, \texttt{QR\_CODE} et \texttt{USSD}). L'objectif du projet est de concevoir, déployer et évaluer une chaîne complète de traitement Big Data capable d'ingérer les flux transactionnels en temps réel, de calculer des indicateurs analytiques distribués, d'entraîner un modèle de détection de comportements suspects et d'explorer la topologie du réseau de paiements.
+
+\subsection{Infrastructure conteneurisée via Docker Compose}
+L'ensemble de l'écosystème est orchestré via \texttt{docker-compose.yml} sur un réseau bridge dédié (\texttt{sahlpay-net}) et repose sur les composants suivants :
+
+\begin{table}[H]
+    \centering
+    \caption{Composants de la stack Big Data SahlPay}
+    \label{tab:stack}
+    \begin{tabular}{@{}llll@{}}
+        \toprule
+        \textbf{Service} & \textbf{Technologie / Image} & \textbf{Rôle} & \textbf{Ports exposés} \\
+        \midrule
+        \texttt{kafka} & Apache Kafka 3.7.1 (KRaft) & Broker temps réel sans ZooKeeper & \texttt{29092} (externe) \\
+        \texttt{spark-master} & Apache Spark 3.5.1 (\texttt{sahlpay-spark}) & Coordinateur du cluster Standalone & \texttt{8080} (UI), \texttt{7077} \\
+        \texttt{spark-worker-1/2} & Apache Spark 3.5.1 (2 Workers) & Exécution distribuée (4 cœurs, 4 GiB RAM) & -- \\
+        \texttt{minio} & MinIO (S3 Compatible) & Stockage objet du Data Lake (\texttt{s3a://lake}) & \texttt{9000} (API), \texttt{9001} \\
+        \texttt{mc} & MinIO Client & Initialisation du bucket \texttt{lake} & -- \\
+        \texttt{jupyter} & JupyterLab (\texttt{sahlpay-jupyter}) & Exploration interactive PySpark / Python & \texttt{8888} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+L'image Spark personnalisée (\texttt{docker/spark/Dockerfile}) embarque directement les dépendances Maven résolues via Ivy (\texttt{spark-sql-kafka-0-10\_2.12:3.5.1}, \texttt{delta-spark\_2.12:3.2.0}, \texttt{hadoop-aws:3.3.4}, \texttt{aws-java-sdk-bundle:1.12.262} et \texttt{graphframes:0.8.3-spark3.5-s\_2.12}) ainsi que les bibliothèques Python associées.
+
+\subsection{Architecture Médaillon et socle commun (\texttt{src/common/})}
+Le Data Lake hébergé sous MinIO suit une organisation en couches inspirée de l'architecture Médaillon :
+\begin{itemize}
+    \item \textbf{Raw (\texttt{s3a://lake/raw/}) :} données brutes JSON (\texttt{transactions\_batch.json}, \texttt{merchants.json}).
+    \item \textbf{Bronze (\texttt{s3a://lake/bronze/transactions/}) :} flux Kafka ingérés en temps réel et stockés en Parquet avec métadonnées de provenance et partitionnement par \texttt{ingestion\_date}.
+    \item \textbf{Silver / Enriched (\texttt{s3a://lake/part3\_enriched/}) :} transactions nettoyées, dédupliquées et enrichies avec le référentiel commerçants, partitionnées par \texttt{city}.
+    \item \textbf{Gold / Analytics :} prédictions MLlib (\texttt{s3a://lake/part5\_predictions/}), modèle persisté (\texttt{s3a://lake/models/fraud\_rf\_pipeline}) et indicateurs graphes (\texttt{s3a://lake/part6\_graph/}).
+\end{itemize}
+
+Le package partagé \texttt{src/common/} centralise la configuration technique :
+\begin{itemize}
+    \item \texttt{src/common/spark\_session.py} : fabrique \texttt{get\_spark\_session()} configurant le master Standalone, les extensions \textbf{Delta Lake 3.2.0} (\texttt{DeltaSparkSessionExtension}, \texttt{DeltaCatalog}), le connecteur \textbf{S3A} vers MinIO (\texttt{path.style.access=true}, SSL désactivé) et le fuseau horaire \texttt{UTC}.
+    \item \texttt{src/common/schemas.py} : schémas explicites \texttt{TRANSACTIONS\_SCHEMA} (10 colonnes) et \texttt{MERCHANTS\_SCHEMA} (6 colonnes), évitant tout coût d'\texttt{inferSchema}.
+\end{itemize}
+
+\subsection{Validation du cluster (Partie 1)}
+Le script \texttt{src/part1\_cluster.py} vérifie la connexion au cluster Standalone (\texttt{spark://spark-master:7077}) et valide la chaîne d'écriture/relecture Parquet sur MinIO dans \texttt{s3a://lake/test\_part1}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_1_minio_test.png}
+    \caption{Validation de la Partie 1 : connectivité au cluster Spark Standalone et test de lecture/écriture Parquet dans MinIO (\texttt{s3a://lake/test\_part1}).}
+    \label{fig:part1_minio}
+\end{figure}
+
+% ==============================================================================
+% CHAPITRE 2 : TRAITEMENT BAS NIVEAU AVEC L'API RDD (PARTIE 2)
+% ==============================================================================
+\section{Traitement Bas Niveau avec l'API RDD (Partie 2)}
+
+\subsection{Transformations et actions RDD}
+Dans \texttt{src/part2\_rdd.py}, les transactions JSON brutes issues de \texttt{s3a://lake/raw/transactions\_batch.json} sont chargées via \texttt{sc.textFile()} sous forme de RDD de chaînes de caractères. Une série de transformations paresseuses (\textit{lazy transformations}) est appliquée :
+\begin{enumerate}
+    \item \textbf{Parsing et validation (\texttt{map}, \texttt{filter}) :} désérialisation JSON ligne par ligne et filtrage des transactions valides (\texttt{status == "COMPLETED"} et \texttt{amount\_mad > 0}).
+    \item \textbf{Déduplication bas niveau :} regroupement par clé \texttt{tx\_id} afin d'éliminer les doublons techniques présents dans le lot brut.
+    \item \textbf{Agrégations par paires clé-valeur :} construction de \textit{PairRDD} pour calculer les volumes par ville, les moyennes par canal et le classement des commerçants, déclenchées par les actions \texttt{collect()} et \texttt{takeOrdered()}.
+\end{enumerate}
+
+\subsection{Benchmark : \texttt{groupByKey} vs \texttt{reduceByKey}}
+Afin de mesurer l'impact des opérations de \textit{shuffle} sur le réseau entre exécuteurs, l'agrégation du volume total par ville a été chronométrée avec les deux primitives :
+
+\begin{table}[H]
+    \centering
+    \caption{Comparaison de performance RDD : \texttt{groupByKey} vs \texttt{reduceByKey}}
+    \label{tab:rdd_benchmark}
+    \begin{tabular}{@{}lcc@{}}
+        \toprule
+        \textbf{Primitive RDD} & \textbf{Temps mesuré (ms)} & \textbf{Comportement réseau (Shuffle)} \\
+        \midrule
+        \texttt{groupByKey()} & 485,77 & Transfère toutes les paires brutes avant agrégation \\
+        \texttt{reduceByKey()} & 522,57 & Agrégation locale (\textit{map-side combiner}) avant shuffle \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\paragraph{Analyse technique et passage à l'échelle :} Bien que \texttt{groupByKey} ait été légèrement plus rapide sur ce jeu de test de taille modérée (485,77 ms contre 522,57 ms, l'écart de ~37 ms s'expliquant par le surcoût fixe d'initialisation du \textit{map-side combiner} et les fluctuations de la JVM sur 16 432 enregistrements), \textbf{\texttt{reduceByKey} reste architecturalement supérieur à grande échelle}. En effet, \texttt{reduceByKey} pré-agrège localement les valeurs par clé au sein de chaque partition avant d'écrire les fichiers de shuffle, réduisant drastiquement l'I/O disque, le trafic réseau et le risque d'\texttt{OutOfMemoryError} lorsque la cardinalité ou le volume atteint plusieurs millions de transactions par partition.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.90\textwidth]{figures/partie_2_rdd_benchmark.png}
+    \caption{Benchmark comparatif des temps d'exécution entre \texttt{groupByKey} et \texttt{reduceByKey} sous Spark RDD.}
+    \label{fig:part2_benchmark}
+\end{figure}
+
+\subsection{Résultats des KPIs métier}
+Les agrégations RDD mettent en évidence les résultats suivants :
+\begin{itemize}
+    \item \textbf{Volume par ville :} \textbf{Agadir} arrive en tête avec un volume cumulé de \textbf{21 171 837,39 MAD}, suivie des autres grandes métropoles marocaines (Tanger, Fès, Marrakech, Rabat, Casablanca).
+    \item \textbf{Panier moyen par canal :} le canal \textbf{USSD} présente le ticket moyen le plus élevé à \textbf{7 502,17 MAD}.
+    \item \textbf{Top 10 commerçants :} le commerçant \textbf{\texttt{M\_0163}} domine le classement avec un montant total encaissé de \textbf{217 767,75 MAD}.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.90\textwidth]{figures/partie_2_rdd_output.png}
+    \caption{Sortie console des KPIs calculés par l'API RDD (volumes par ville, panier moyen par canal et Top 10 commerçants).}
+    \label{fig:part2_output}
+\end{figure}
+
+% ==============================================================================
+% CHAPITRE 3 : SPARK SQL, CATALYST & WINDOW FUNCTIONS (PARTIE 3)
+% ==============================================================================
+\section{Spark SQL, Optimiseur Catalyst \& Fonctions de Fenêtrage (Partie 3)}
+
+\subsection{Nettoyage, déduplication et enrichissement}
+Le job \texttt{src/part3\_sql.py} applique des schémas explicites (\texttt{TRANSACTIONS\_SCHEMA} et \texttt{MERCHANTS\_SCHEMA}) lors de la lecture JSON. L'étape de qualité de données réduit le jeu de \textbf{50 000 transactions brutes} à \textbf{16 432 transactions valides} (statut \texttt{COMPLETED}, montant strictement positif et déduplication sur \texttt{tx\_id}). La table des transactions est ensuite enrichie par une jointure gauche (\texttt{left}) avec le référentiel commerçants (\texttt{merchants.json}).
+
+\subsection{Analyse du plan physique Catalyst}
+L'inspection du plan d'exécution physique via \texttt{.explain("formatted")} confirme deux optimisations majeures générées automatiquement par l'optimiseur \textbf{Catalyst} :
+\begin{enumerate}
+    \item \textbf{Predicate Pushdown :} les filtres (\texttt{status == "COMPLETED"} et \texttt{amount\_mad > 0}) ainsi que l'élagage de colonnes sont poussés directement au niveau du scan JSON (\texttt{FileScan json}).
+    \item \textbf{BroadcastHashJoin :} grâce à l'indice \texttt{F.broadcast(merchants\_df)}, la petite table des commerçants est diffusée vers l'ensemble des exécuteurs (\texttt{BroadcastExchange}), évitant ainsi un coûteux \texttt{SortMergeJoin} avec shuffle de la table des transactions.
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_3_catalyst_plan.png}
+    \caption{Plan d'exécution physique Catalyst mettant en évidence le \texttt{BroadcastHashJoin} et les filtres poussés au scan.}
+    \label{fig:part3_catalyst}
+\end{figure}
+
+\subsection{KPIs analytiques via Spark SQL et Window Functions}
+Trois indicateurs décisionnels sont calculés sur la vue enrichie :
+\begin{itemize}
+    \item \textbf{KPI 1 (Spark SQL via \texttt{createOrReplaceTempView}) :} agrégation du volume total (MAD), du nombre de transactions et du panier moyen par couple \texttt{(city, channel)}.
+    \item \textbf{KPI 2 (Window Function \texttt{dense\_rank}) :} classement des 3 meilleurs commerçants P2M par ville selon leur chiffre d'affaires encaissé (confirmant \texttt{M\_0163} à Agadir avec 217 767,75 MAD sur 23 transactions).
+    \item \textbf{KPI 3 (Window Function \texttt{lag} et somme cumulée) :} calcul pour chaque \texttt{payer\_wallet} ordonné chronologiquement du montant cumulé et du délai en secondes depuis la transaction précédente, afin d'extraire les 10 alertes de vélocité les plus rapides ($< 60\text{ s}$).
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includeimg{figures/partie_3_kpis_3.png}{figures/partie_3_kpis (3).png}{0.88\textwidth}
+    \caption{KPI 1 : Volume total, nombre de transactions et ticket moyen par ville et canal via Spark SQL.}
+    \label{fig:part3_kpi1}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includeimg{figures/partie_3_kpis_2.png}{figures/partie_3_kpis (2).png}{0.88\textwidth}
+    \caption{KPI 2 : Top 3 des commerçants P2M par ville calculé avec la fonction de fenêtrage \texttt{dense\_rank()}.}
+    \label{fig:part3_kpi2}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includeimg{figures/partie_3_kpis_1.png}{figures/partie_3_kpis (1).png}{0.92\textwidth}
+    \caption{KPI 3 : Top 10 des alertes de vélocité ($< 60\text{ s}$) calculées avec \texttt{lag()} et cumul par portefeuille.}
+    \label{fig:part3_kpi3}
+\end{figure}
+
+\subsection{Stockage Parquet partitionné dans MinIO}
+Les données nettoyées et enrichies sont persistées au format colonnaire Parquet dans \texttt{s3a://lake/part3\_enriched/} avec un partitionnement physique par \texttt{city}, optimisant les futures lectures filtrées par ville.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_3_minio_parquet.png}
+    \caption{Vérification dans la console MinIO des partitions Parquet par ville sous \texttt{s3a://lake/part3\_enriched/}.}
+    \label{fig:part3_minio}
+\end{figure}
+
+% ==============================================================================
+% CHAPITRE 4 : INGESTION TEMPS REEL AVEC STRUCTURED STREAMING (PARTIE 4)
+% ==============================================================================
+\section{Ingestion Temps Réel avec Structured Streaming (Partie 4)}
+
+\subsection{Architecture du pipeline Kafka $\rightarrow$ Bronze}
+La couche d'ingestion temps réel est assurée par le producteur Python (\texttt{producer/producer.py}) publiant des événements JSON dans le topic Kafka \texttt{transactions} (3 partitions), consommé en continu par \texttt{src/part4\_streaming\_bronze.py}.
+
+Le pipeline Spark Structured Streaming met en œuvre :
+\begin{itemize}
+    \item Une lecture Kafka à partir des offsets \texttt{latest} et la désérialisation typée via \texttt{from\_json(..., TRANSACTIONS\_SCHEMA)}.
+    \item L'ajout des colonnes techniques de traçabilité (\texttt{topic}, \texttt{partition}, \texttt{offset}, \texttt{kafka\_timestamp}, \texttt{ingestion\_time}, \texttt{ingestion\_date}).
+    \item L'écriture incrémentale en Parquet dans \texttt{s3a://lake/bronze/transactions/} partitionnée par \texttt{ingestion\_date}, avec tolérance aux pannes garantie par un checkpoint distribué S3A dans \texttt{s3a://lake/checkpoints/bronze\_transactions/}.
+\end{itemize}
+
+\subsection{Analyse des performances dans l'interface Spark UI}
+Lors de l'injection d'un flux continu de test, l'onglet \textit{Structured Streaming} de Spark UI permet d'observer le comportement dynamique du moteur micro-batch :
+\begin{itemize}
+    \item \textbf{Nombre de micro-batchs exécutés :} 16 micro-batchs complétés sans erreur.
+    \item \textbf{Débit d'entrée (\textit{Input Rate}) :} moyenne de \textbf{17,13 messages/seconde}.
+    \item \textbf{Capacité de traitement (\textit{Processing Rate}) :} moyenne de \textbf{91,46 messages/seconde}.
+\end{itemize}
+
+La capacité de traitement étant plus de cinq fois supérieure au débit d'entrée ($\text{Processing Rate} \gg \text{Input Rate}$), le cluster absorbe les micro-batchs plus rapidement qu'ils n'arrivent, garantissant l'absence de file d'attente croissante et une latence maîtrisée de bout en bout.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_4_streaming_ui.png}
+    \caption{Monitoring Spark UI du job Structured Streaming : 16 micro-batchs, Input Rate moyen de 17,13 msg/s et Processing Rate de 91,46 msg/s.}
+    \label{fig:part4_ui}
+\end{figure}
+
+% ==============================================================================
+% CHAPITRE 5 : DETECTION DE FRAUDE AVEC SPARK MLLIB (PARTIE 5)
+% ==============================================================================
+\section{Détection de Fraude par Machine Learning avec Spark MLlib (Partie 5)}
+
+\subsection{Feature Engineering et construction de la variable cible}
+Le script \texttt{src/part5\_ml.py} charge les 16 432 transactions enrichies depuis \texttt{s3a://lake/part3\_enriched/} et génère des variables comportementales par portefeuille via des fonctions de fenêtrage ordonnées par \texttt{(event\_time, tx\_id)} :
+\begin{itemize}
+    \item \texttt{seconds\_since\_prev} : délai en secondes depuis la transaction précédente du même wallet (valeur par défaut \texttt{3600.0} s pour la première transaction).
+    \item \texttt{tx\_count\_wallet} : compteur cumulatif du nombre de transactions du wallet.
+    \item \texttt{wallet\_avg\_amount} et \texttt{amount\_ratio} : montant moyen historique du wallet et ratio $\frac{\texttt{amount\_mad}}{\texttt{wallet\_avg\_amount}}$.
+    \item \texttt{hour\_of\_day} : heure d'exécution extraite de \texttt{event\_time}.
+\end{itemize}
+
+La variable cible binaire \texttt{label} marque comme suspecte (\texttt{1.0}) toute transaction vérifiant au moins un critère de risque ($\texttt{seconds\_since\_prev} < 60\text{ s}$ OU $\texttt{amount\_mad} > 12\,000\text{ MAD}$ OU $\texttt{amount\_ratio} > 2{,}5$), produisant une distribution de \textbf{3 860 transactions normales (0.0)} contre \textbf{12 572 transactions suspectes (1.0)}.
+
+\subsection{Pipeline Spark MLlib}
+L'apprentissage repose sur un \texttt{Pipeline} reproductible en cinq étapes :
+\begin{enumerate}
+    \item \texttt{StringIndexer} (\texttt{handleInvalid="keep"}) sur \texttt{type}, \texttt{channel}, \texttt{city} et \texttt{category} (valeurs nulles remplacées par \texttt{"NONE"}).
+    \item \texttt{OneHotEncoder} transformant les index catégoriels en vecteurs creux.
+    \item \texttt{VectorAssembler} fusionnant les vecteurs encodés et les 5 variables numériques.
+    \item \texttt{StandardScaler} (\texttt{withMean=False, withStd=True}) normalisant l'échelle des descripteurs.
+    \item \texttt{RandomForestClassifier} (\texttt{numTrees=50}, \texttt{maxDepth=8}, \texttt{seed=42}).
+\end{enumerate}
+
+\subsection{Évaluation, importance des variables et regard critique}
+Après un découpage aléatoire $80\,\% / 20\,\%$ (\texttt{seed=42}), le modèle est évalué sur les \textbf{3 318 observations} du jeu de test :
+
+\begin{table}[H]
+    \centering
+    \begin{minipage}{0.46\textwidth}
+        \centering
+        \caption{Métriques sur le jeu de test (3 318 lignes)}
+        \label{tab:ml_metrics}
+        \begin{tabular}{@{}lc@{}}
+            \toprule
+            \textbf{Métrique} & \textbf{Score} \\
+            \midrule
+            AUC-ROC & 1,0000 \\
+            AUC-PR & 1,0000 \\
+            Accuracy & 0,9982 \\
+            F1-Score & 0,9982 \\
+            \bottomrule
+        \end{tabular}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \caption{Matrice de confusion sur le jeu de test}
+        \label{tab:ml_confusion}
+        \begin{tabular}{@{}lcc@{}}
+            \toprule
+            & \textbf{Prédit 0.0} & \textbf{Prédit 1.0} \\
+            \midrule
+            \textbf{Réel 0.0 (Normal)} & 738 (VN) & 0 (FP) \\
+            \textbf{Réel 1.0 (Suspect)} & 6 (FN) & 2 574 (VP) \\
+            \bottomrule
+        \end{tabular}
+    \end{minipage}
+\end{table}
+
+L'extraction des importances du \texttt{RandomForestClassificationModel} montre que la décision est portée quasi exclusivement par les quatre variables liées aux règles de risque : \texttt{tx\_count\_wallet} (\textbf{41,6\,\%}), \texttt{seconds\_since\_prev} (\textbf{30,3\,\%}), \texttt{amount\_mad} (\textbf{17,6\,\%}) et \texttt{amount\_ratio} (\textbf{10,2\,\%}).
+
+\paragraph{Discussion critique (distillation de règles déterministes) :} Des scores proches de la perfection ($\text{AUC-ROC} = 1{,}0000$, 0 faux positif et seulement 6 faux négatifs sur 3 318 cas) ne traduisent pas une capacité prédictive miraculeuse sur des fraudes inconnues, mais une \textbf{distillation de règles déterministes} : le modèle de forêt aléatoire réapprend directement les frontières exactes des seuils utilisés pour construire synthétiquement la colonne \texttt{label} (à l'exception de 6 cas limites liés à la discrétisation d'arbres de profondeur 8). En contexte industriel, l'entraînement doit impérativement s'appuyer sur des labels indépendants issus d'investigations humaines ou de contestations bancaires (\textit{chargebacks}), afin de capturer des signaux faibles non triviaux et d'éviter le surapprentissage sur des heuristiques connues.
+
+Le pipeline entraîné et les prédictions (nettoyées des colonnes vecteurs) sont sauvegardés dans MinIO sous \texttt{s3a://lake/models/fraud\_rf\_pipeline} et \texttt{s3a://lake/part5\_predictions/}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.78\textwidth]{figures/partie_5_evaluation.png}
+    \caption{Distribution des classes, métriques d'évaluation et matrice de confusion du Random Forest.}
+    \label{fig:part5_eval}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/partie_5_feature_importance.png}
+    \caption{Classement des variables les plus importantes extraites du modèle MLlib.}
+    \label{fig:part5_fi}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_5_minio_outputs.png}
+    \caption{Artefacts MLlib persistés dans MinIO (pipeline sérialisé et prédictions Parquet).}
+    \label{fig:part5_minio}
+\end{figure}
+
+% ==============================================================================
+% CHAPITRE 6 : ANALYSE DE RESEAU TRANSACTIONNEL AVEC GRAPHFRAMES (PARTIE 6)
+% ==============================================================================
+\section{Analyse de Réseau Transactionnel avec GraphFrames (Partie 6)}
+
+\subsection{Modélisation du graphe orienté}
+Dans \texttt{src/part6\_graph.py}, les transactions enrichies sont modélisées sous forme d'un graphe orienté \texttt{GraphFrame(vertices\_df, edges\_df)} :
+\begin{itemize}
+    \item \textbf{Sommets (\textbf{5 284 nœuds}) :} union dédupliquée des portefeuilles émetteurs (\texttt{entity\_type="WALLET"}) et des destinataires (marqués \texttt{"MERCHANT"} lorsque l'identifiant commence par \texttt{"M\_"}, sinon \texttt{"WALLET"}).
+    \item \textbf{Arêtes (\textbf{16 432 liens}) :} chaque transaction orientée de \texttt{src=payer\_wallet} vers \texttt{dst=payee\_id}, conservant \texttt{tx\_id}, \texttt{type}, \texttt{channel}, \texttt{amount\_mad} et \texttt{event\_time}.
+\end{itemize}
+
+\subsection{Centralité, PageRank, composantes connexes et motifs P2P}
+Les algorithmes topologiques fournissent les résultats suivants :
+\begin{itemize}
+    \item \textbf{Degrés entrants et sortants :} le commerçant \textbf{\texttt{M\_0287}} enregistre le plus grand nombre de réceptions (\texttt{inDegree = 26}), tandis que le portefeuille \textbf{\texttt{W\_00428}} totalise le plus grand nombre d'envois (\texttt{outDegree = 12}).
+    \item \textbf{PageRank (\texttt{resetProbability=0.15, maxIter=10}) :} le commerçant \textbf{\texttt{M\_0109}} arrive en tête des nœuds les plus influents du réseau avec un score de \textbf{7,40}.
+    \item \textbf{Composantes connexes (algorithme \texttt{graphx}) :} en s'appuyant sur un répertoire de checkpointing distribué sur MinIO (\texttt{s3a://lake/checkpoints/part6}), l'algorithme identifie \textbf{1 composante connexe unique} regroupant l'intégralité des \textbf{5 284 nœuds}, reflétant la forte densité d'interconnexion du réseau simulé.
+    \item \textbf{Détection de fraude par Motif Finding :} la requête structurelle \texttt{(a)-[e1]->(b); (b)-[e2]->(c); (c)-[e3]->(a)} filtrée sur les nœuds distincts et les transferts \texttt{P2P} permet de repérer automatiquement les boucles circulaires de blanchiment ou de fractionnement à 3 comptes.
+\end{itemize}
+
+Les résultats PageRank et composantes connexes sont exportés en Parquet vers \texttt{s3a://lake/part6\_graph/pagerank/} et \texttt{s3a://lake/part6\_graph/components/}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.90\textwidth]{figures/partie_6_degrees_pagerank.png}
+    \caption{Top 10 des nœuds par \texttt{inDegree}, \texttt{outDegree} et score PageRank dans le réseau SahlPay.}
+    \label{fig:part6_pagerank}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_6_components_motifs.png}
+    \caption{Analyse des composantes connexes (\texttt{graphx}) et recherche de cycles triangulaires P2P par Motif Finding.}
+    \label{fig:part6_motifs}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/partie_6_minio_graph.png}
+    \caption{Export Parquet des scores PageRank et des composantes connexes dans MinIO (\texttt{s3a://lake/part6\_graph/}).}
+    \label{fig:part6_minio}
+\end{figure}
+
+% ==============================================================================
+% CONCLUSION GENERALE & PERSPECTIVES
+% ==============================================================================
+\section{Conclusion générale \& Perspectives}
+
+Le projet \textbf{SahlPay} a permis de déployer et valider de bout en bout une plateforme Big Data moderne et reproductible combinant ingestion temps réel, analytique SQL distribuée, apprentissage automatique et analyse de graphes sur un cluster Spark 3.5.1 conteneurisé. Chaque module a mis en évidence des choix d'ingénierie concrets : optimisation du shuffle par \textit{map-side combiner} en RDD, élimination du shuffle de jointure via \texttt{BroadcastHashJoin} sous Catalyst, absorption sans latence des flux Kafka en Structured Streaming, entraînement d'un pipeline MLlib complet et détection de boucles P2P sous GraphFrames avec checkpointing distribué S3A.
+
+\paragraph{Perspectives d'évolution :}
+\begin{enumerate}
+    \item \textbf{Scoring temps réel en streaming :} charger le modèle persisté \texttt{s3a://lake/models/fraud\_rf\_pipeline} directement dans le job \texttt{Structured Streaming} (Partie 4) avec maintien d'état par portefeuille (\texttt{mapGroupsWithState}) pour déclencher des alertes en quelques secondes dès l'arrivée d'un événement Kafka.
+    \item \textbf{Généralisation de Delta Lake ACID :} convertir l'ensemble des couches Bronze, Silver et Gold au format Delta Lake afin de bénéficier des transactions ACID, des fusions incrémentales (\texttt{MERGE INTO}) pour la déduplication continue, du \textit{Time Travel} pour l'audit réglementaire et du \textit{Z-Ordering} sur \texttt{payer\_wallet} et \texttt{event\_time}.
+    \item \textbf{Enrichissement métier et boucle de rétroaction :} intégrer de vrais retours d'analystes fraude pour réentraîner périodiquement le classifieur et limiter le biais de distillation de règles.
+\end{enumerate}
+
+\end{document}

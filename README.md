@@ -189,6 +189,61 @@ Après une exécution réelle, enregistrer une capture de l'interface Spark sous
 `report/figures/partie_4_streaming_ui.png`. Le dépôt ne contient pas encore
 cette capture; elle doit être prise dans l'interface d'une exécution réelle.
 
+## 6. Synthèse des pipelines Batch, ML et Graphes (Parties 1, 2, 3, 5 et 6)
+
+### Scripts Spark dans `src/`
+
+| Script | Rôle | Commande d'exécution |
+|---|---|---|
+| `src/part1_cluster.py` | Validation du cluster Spark Standalone et test lecture/écriture Parquet sur MinIO (`s3a://lake/test_part1`) | `docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part1_cluster.py` |
+| `src/part2_rdd.py` | Traitement bas niveau via RDD, calcul des KPIs métier et benchmark `groupByKey` vs `reduceByKey` | `docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part2_rdd.py` |
+| `src/part3_sql.py` | Nettoyage, déduplication, Broadcast Join, Spark SQL, Window Functions et export Parquet partitionné | `docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part3_sql.py` |
+| `src/part4_streaming_bronze.py` | Ingestion Kafka Structured Streaming vers la couche Bronze Parquet (`s3a://lake/bronze/transactions/`) | `docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part4_streaming_bronze.py` |
+| `src/part5_ml.py` | Feature engineering par wallet et entraînement du pipeline Random Forest (Spark MLlib) | `docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part5_ml.py` |
+| `src/part6_graph.py` | Analyse topologique (degrés, PageRank, composantes connexes) et détection de cycles P2P via GraphFrames | `docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part6_graph.py` |
+
+### Résultats clés par partie
+
+- **Partie 1 (Cluster & Stockage MinIO) :** validation de la connectivité entre `spark-master`, les deux workers (`spark-worker-1`, `spark-worker-2`) et MinIO via le connecteur S3A avec écriture et relecture Parquet dans `s3a://lake/test_part1`.
+- **Partie 2 (RDD) :** benchmark `groupByKey` (`485,77 ms`) vs `reduceByKey` (`522,57 ms`) et validation des KPIs métier par ville et canal (Agadir en tête avec `21 171 837,39 MAD`).
+- **Partie 3 (Spark SQL) :** déduplication et filtrage (`50 000` transactions brutes -> `16 432` transactions valides), optimisation Catalyst (`BroadcastHashJoin` + Predicate Pushdown), calculs analytiques par Window Functions (`dense_rank` pour le Top 3 des commerçants P2M par ville, `lag` pour la vélocité par wallet) et export Parquet partitionné par `city` dans `s3a://lake/part3_enriched/`.
+- **Partie 5 (MLlib) :** pipeline `StringIndexer` -> `OneHotEncoder` -> `VectorAssembler` -> `StandardScaler` -> `RandomForestClassifier` (`AUC-ROC = 1.0000`, `Accuracy = 0.9982`, `F1 = 0.9982`), modèle sauvegardé dans `s3a://lake/models/fraud_rf_pipeline` et prédictions exportées dans `s3a://lake/part5_predictions/`.
+- **Partie 6 (GraphFrames) :** graphe transactionnel de `5 284` sommets et `16 432` arêtes, calcul du PageRank (commerçant `M_0109` en tête avec un score de `7,40`), détection d'`1` composante connexe unique regroupant les `5 284` nœuds (algorithme GraphX avec checkpoint S3A `s3a://lake/checkpoints/part6`) et recherche de motifs circulaires P2P à 3 nœuds.
+
+## 7. Structure du dépôt
+
+```text
+SahlPay/
+├── docker/
+│   ├── jupyter/Dockerfile          # Image JupyterLab basée sur sahlpay-spark:3.5.1
+│   └── spark/Dockerfile            # Image Spark 3.5.1 avec JARs Kafka, Delta, S3A, GraphFrames
+├── docker-compose.yml              # Orchestration Kafka, Spark Master/Workers, MinIO, mc, Jupyter
+├── data/                           # Jeux de données bruts (merchants.json, transactions_batch.json)
+├── producer/
+│   ├── generate_data.py            # Générateur de données synthétiques batch
+│   ├── producer.py                 # Producteur Kafka temps réel vers le topic transactions
+│   └── requirements.txt            # Dépendances Python du producteur
+├── scripts/
+│   ├── create_topic.sh             # Création du topic Kafka transactions
+│   ├── init_minio.sh               # Initialisation du bucket MinIO (lake)
+│   └── submit_job.sh               # Utilitaire de soumission spark-submit
+├── src/
+│   ├── common/
+│   │   ├── __init__.py
+│   │   ├── schemas.py              # Schémas explicites TRANSACTIONS_SCHEMA et MERCHANTS_SCHEMA
+│   │   └── spark_session.py        # Factory get_spark_session (Delta Lake + MinIO S3A)
+│   ├── part1_cluster.py            # Partie 1 : validation cluster Spark & MinIO
+│   ├── part2_rdd.py                # Partie 2 : RDD & benchmark groupByKey vs reduceByKey
+│   ├── part3_sql.py                # Partie 3 : Spark SQL, Broadcast Join & Window Functions
+│   ├── part4_streaming_bronze.py   # Partie 4 : Structured Streaming Kafka -> Bronze
+│   ├── part5_ml.py                 # Partie 5 : pipeline MLlib Random Forest
+│   └── part6_graph.py              # Partie 6 : GraphFrames (degrés, PageRank, motifs P2P)
+├── report/
+│   ├── figures/                    # Captures UI Spark, MinIO et résultats (Parties 1 à 6)
+│   └── rapport_sahlpay.tex         # Rapport LaTeX du projet SahlPay
+└── README.md
+```
+
 ---
 
 **Projet académique : Écosystème Big Data 2 – EMSI, 5ème année**
