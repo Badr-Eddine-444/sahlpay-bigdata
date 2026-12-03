@@ -125,6 +125,70 @@ Le cluster doit afficher :
 - 4 cœurs disponibles.
 - 4 GiB de mémoire totale.
 
+## 5. Partie 4 – Structured Streaming (Kafka → Bronze)
+
+Le producteur publie des transactions JSON dans le topic Kafka `transactions`.
+Le job Spark Structured Streaming (Spark 3.5.1) lit ce topic à partir des
+offsets `latest`, désérialise `value` avec `TRANSACTIONS_SCHEMA`, puis écrit
+chaque micro-batch en Parquet dans `s3a://lake/bronze/transactions/`. Les
+fichiers sont partitionnés par `ingestion_date`; le chemin est résolu via la
+configuration S3A/MinIO du module Spark partagé.
+
+Le schéma Bronze contient les 10 champs métier (`tx_id`, `type`,
+`payer_wallet`, `payee_id`, `device_id`, `city`, `channel`, `status`,
+`amount_mad`, `event_time`), les métadonnées Kafka (`topic`, `partition`,
+`offset`, `kafka_timestamp`), et les colonnes d'ingestion `ingestion_time` et
+`ingestion_date`. `kafka_timestamp` conserve l'horodatage associé au message
+par Kafka; `ingestion_time` correspond à son traitement par Spark.
+
+Le checkpoint est stocké dans
+`s3a://lake/checkpoints/bronze_transactions/`. Il conserve l'état du
+traitement, notamment les offsets consommés et les commits des micro-batches,
+afin de reprendre le flux de façon cohérente après un redémarrage. Ne supprimez
+pas ce checkpoint pour relancer le même flux si vous souhaitez préserver sa
+progression.
+
+### Lancement et vérifications
+
+Démarrer le pipeline dans un premier terminal :
+
+```bash
+docker exec -it sahlpay-spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/spark/work-dir/src/part4_streaming_bronze.py
+```
+
+Dans un second terminal, publier un lot fini de transactions :
+
+```bash
+python producer/producer.py --rate 25 --max-events 1000
+```
+
+Sous Windows, si `python` pointe vers Python 3.14, utilisez Python 3.11 avec
+les dépendances du producteur :
+
+```powershell
+py -3.11 -m pip install -r producer\requirements.txt
+py -3.11 producer\producer.py --rate 25 --max-events 1000
+```
+
+Vérifier la présence des Parquet partitionnés et du checkpoint :
+
+```bash
+docker exec sahlpay-mc mc ls --recursive local/lake/bronze/transactions/
+docker exec sahlpay-mc mc ls --recursive local/lake/checkpoints/bronze_transactions/
+```
+
+Dans l'interface Spark, comparer les courbes **Input Rate** (messages Kafka
+ingérés par seconde) et **Processing Rate** (messages traités par seconde).
+Un Input Rate durablement supérieur au Processing Rate indique que le retard
+de traitement peut augmenter; un Processing Rate supérieur permet de résorber
+un retard existant. En l'absence de nouveaux messages, les taux retombent à
+zéro. Ces courbes décrivent les micro-batches et leur évolution, pas le débit
+de stockage Parquet seul.
+
+Après une exécution réelle, enregistrer une capture de l'interface Spark sous
+`report/figures/partie_4_streaming_ui.png`. Le dépôt ne contient pas encore
+cette capture; elle doit être prise dans l'interface d'une exécution réelle.
+
 ---
 
 **Projet académique : Écosystème Big Data 2 – EMSI, 5ème année**
